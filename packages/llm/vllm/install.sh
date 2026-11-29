@@ -60,14 +60,12 @@ TORCHAUDIO_PRE=$(python3 -c 'import importlib.metadata as m; print(m.version("to
 # package (devpi -> pypi -> flashinfer), so common packages never hit the
 # flaky flashinfer index while flashinfer-python (only available there)
 # still resolves.
-uv pip install -v vllm=="${VLLM_VERSION}"
+uv pip install -v vllm=="${VLLM_VERSION}" --index-strategy unsafe-best-match
 
-if [[ ( "$VLLM_VERSION" == 0.33.* || "$VLLM_VERSION" == 0.34.* ) && -n "$TORCHAUDIO_PRE" ]]; then
-	uv pip install --force-reinstall "torchaudio==${TORCHAUDIO_PRE}"
-	# vLLM also pins setuptools<81,>=78.1.1 for python>3.11; other
-	# deps (ray, etc.) can pull a newer one that vLLM rejects at runtime.
-	uv pip install "setuptools>=78.1.1,<81.0.0"
-fi
+uv pip install --force-reinstall "torchaudio==${TORCHAUDIO_PRE}"
+# vLLM also pins setuptools<81,>=78.1.1 for python>3.11; other
+# deps (ray, etc.) can pull a newer one that vLLM rejects at runtime.
+uv pip install "setuptools>=78.1.1,<81.0.0"
 
 # Prebuilt wheels are compiled against a specific PyTorch/CUDA version and can
 # be ABI-incompatible with the local PyTorch build (e.g. undefined symbol
