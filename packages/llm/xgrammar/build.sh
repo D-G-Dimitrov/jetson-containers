@@ -15,7 +15,8 @@ export VERBOSE=1
 export CUDA_HOME=/usr/local/cuda
 export PATH="${CUDA_HOME}/bin:$PATH"
 cd /opt/xgrammar
-uv build --wheel . --out-dir /opt/xgrammar/wheels/ --verbose
+sed -i 's/-flto=auto//g; s/-Werror//g' CMakeLists.txt cpp/CMakeLists.txt cpp/tvm_ffi/CMakeLists.txt
+SETUPTOOLS_SCM_PRETEND_VERSION=${XGRAMMAR_VERSION} uv build --wheel . --out-dir /opt/xgrammar/wheels/ --verbose
 
 # Install the wheel
 # Warning: version number is 0.1.5 even if actual version is 0.1.8, or 0.1.9 due to version.py not being adapted yet: https://github.com/mlc-ai/xgrammar/blob/main/python/xgrammar/version.py
