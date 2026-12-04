@@ -20,8 +20,9 @@ if [ "$RE_USE_CACHED_BUILD" == "on" ]; then
     uv pip uninstall vllm
     rm -rf wheels/vllm-*.whl
     git restore .
-    git fetch --depth 1 origin refs/tags/${VLLM_BRANCH}:refs/tags/${VLLM_BRANCH}
-    git checkout ${VLLM_BRANCH}
+    git fetch --depth 1 origin refs/tags/${VLLM_BRANCH}:refs/tags/${VLLM_BRANCH} && git checkout ${VLLM_BRANCH} ||
+    git fetch --depth 1 origin "${VLLM_BRANCH}" && git checkout -B "${VLLM_BRANCH}" FETCH_HEAD
+
     rm -rf .deps/vllm-flash-attn-subbuild
 fi
 
