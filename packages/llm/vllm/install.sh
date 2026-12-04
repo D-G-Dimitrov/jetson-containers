@@ -42,6 +42,9 @@ elif [[ "$VLLM_VERSION" == 0.31.* ]]; then
 elif [[ "$VLLM_VERSION" == 0.34.* ]]; then
   uv pip install --index-strategy unsafe-first-match \
     "flashinfer-cubin==0.7.3"
+elif [[ "$VLLM_VERSION" == 0.35.* ]]; then
+  uv pip install --index-strategy unsafe-first-match \
+    "flashinfer-cubin==0.7.6"
 fi
 
 pip install -U transformers
