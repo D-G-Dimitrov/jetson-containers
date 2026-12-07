@@ -36,7 +36,7 @@ elif [[ "$VLLM_VERSION" == 0.29.* ]]; then
 elif [[ "$VLLM_VERSION" == 0.30.* ]]; then
   uv pip install --index-strategy unsafe-first-match \
     "flashinfer-cubin==0.6.18.post1"
-elif [[ "$VLLM_VERSION" == 0.31.* ]]; then
+elif [[ ( "$VLLM_VERSION" == 0.31.* || "$VLLM_VERSION" == 0.32.* ) ]]; then
   uv pip install --index-strategy unsafe-first-match \
     "flashinfer-cubin==0.7.0.post1"
 elif [[ "$VLLM_VERSION" == 0.34.* ]]; then

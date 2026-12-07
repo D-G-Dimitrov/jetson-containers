@@ -37,7 +37,7 @@ fi
 # requires torch==2.14.0.  That pin gets baked into the wheel METADATA and makes
 # uv downgrade the local torchaudio 2.14.0 wheel on install.  Drop it so wheels
 # built here carry no wrong torchaudio pin.
-if [[ "$VLLM_VERSION" == 0.33.* ]]; then
+if [[ ( "$VLLM_VERSION" == 0.32.* || "$VLLM_VERSION" == 0.33.* ) ]]; then
   sed -i '/^torchaudio==2.11.0$/d' requirements/cuda.txt
 fi
 
