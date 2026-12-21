@@ -26,8 +26,9 @@ if [ "$RE_USE_CACHED_BUILD" == "on" ]; then
     rm -rf .deps/vllm-flash-attn-subbuild
 fi
 
-python3 /tmp/vllm/generate_diff.py
-git apply /tmp/vllm/patch.diff
+# No need.
+#python3 /tmp/vllm/generate_diff.py
+#git apply /tmp/vllm/patch.diff
 
 if [ "$VLLM_VERSION" == "0.28.0" ]; then
   git apply /tmp/vllm/fix_v0.28.0.patch
