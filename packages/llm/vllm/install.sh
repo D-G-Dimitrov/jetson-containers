@@ -83,6 +83,15 @@ if ! python3 -c "import vllm"; then
 	exit 1
 fi
 
+# flashinfer-cubin ships only sm100f/sm103a (Blackwell) cubins - none are
+# loadable on SM87 Orin; the on-demand cache (/root/.cache/flashinfer/cubins)
+# stays empty and every kernel JITs instead. The package is ~1.9 GB of dead
+# weight and its version mismatch vs flashinfer-python logs a warning at every
+# boot. Owner-approved removal 2026-12-11 (A/B campaign Window 3).
+if python3 -c "import importlib.metadata as m; m.version('flashinfer-cubin')" 2>/dev/null; then
+       uv pip uninstall flashinfer-cubin
+fi
+
 #pip check
 
 # File "/opt/venv/lib/python3.12/site-packages/gguf/gguf_reader.py"
