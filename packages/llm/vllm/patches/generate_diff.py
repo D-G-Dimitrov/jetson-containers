@@ -56,6 +56,15 @@ def _unified_diff(original, modified, rel_path):
     return "\n".join(diff_lines)
 
 
+def _write_diff(path, text):
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text + "\n")
+    except OSError as exc:
+        raise SystemExit(f"Cannot write {path}: {exc}") from exc
+
+
 def _read(path):
     try:
         with open(path, "r") as fh:
@@ -72,77 +81,20 @@ def modify_cmake_archs(content: str) -> str:
     """
     Patch a CMakeLists.txt so CUDA arch selection is driven by the env.
 
-    * Collapses any ``set(CUDA_SUPPORTED_ARCHS ...)`` block (including
-      multi-branch if/elseif/else/endif conditionals) into a single
-      ``set(CUDA_ARCHS <value>)``.
-    * Rewrites every ``cuda_archs_loose_intersection(VAR "..." "...")``
-      so the first quoted argument becomes the env-driven value.
-    * Updates ``TORCH_SUPPORTED_VERSION_CUDA`` to match the installed torch.
+    Restrict the supported list in each compiler branch, retain the Jetson
+    component filters, and match the installed torch version.
     """
     cuda_val = _cuda_arch_cmake_value()
 
-    # ── 1. Collapse CUDA_SUPPORTED_ARCHS blocks ──────────────────────────
-    lines = content.splitlines(keepends=True)
-    out = []
-    i = 0
-    replaced_archs = False
-
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-
-        # Pattern A – if/elseif block that *contains* set(CUDA_SUPPORTED_ARCHS)
-        if (not replaced_archs
-                and re.match(r"if\s*\(", stripped)
-                and "CUDA_SUPPORTED_ARCHS" not in stripped):
-            # Peek ahead for a set(CUDA_SUPPORTED_ARCHS ...) inside this block
-            j = i + 1
-            found_set = False
-            endif_idx = None
-            depth = 1
-            while j < len(lines):
-                s = lines[j].strip()
-                if re.match(r"if\s*\(", s):
-                    depth += 1
-                if s.startswith("endif"):
-                    depth -= 1
-                    if depth == 0:
-                        endif_idx = j
-                        break
-                if re.search(r"set\s*\(\s*CUDA_SUPPORTED_ARCHS\b", s):
-                    found_set = True
-                j += 1
-
-            if found_set and endif_idx is not None:
-                indent = re.match(r"^(\s*)", lines[i]).group(1)
-                out.append(f'{indent}set(CUDA_SUPPORTED_ARCHS "{cuda_val}")\n')
-                i = endif_idx + 1
-                replaced_archs = True
-                continue
-
-        # Pattern B – standalone set(CUDA_SUPPORTED_ARCHS "...")
-        if not replaced_archs and re.match(
-                r"\s*set\s*\(\s*CUDA_SUPPORTED_ARCHS\s+", stripped):
-            indent = re.match(r"^(\s*)", line).group(1)
-            out.append(f'{indent}set(CUDA_SUPPORTED_ARCHS "{cuda_val}")\n')
-            i += 1
-            # Consume a trailing conditional-append block if present
-            while i < len(lines):
-                s = lines[i].strip()
-                if (s.startswith("if(") or s.startswith("elseif(")
-                        or re.match(r"list\s*\(\s*APPEND\s+CUDA_SUPPORTED_ARCHS", s)
-                        or s.startswith("endif(") or s == ""):
-                    is_endif = s.startswith("endif(")
-                    i += 1
-                    if is_endif:
-                        break
-                else:
-                    break
-            replaced_archs = True
-            continue
-
-        out.append(line)
-        i += 1
+    # Only rewrite the list writers. The enclosing CUDA branch also derives
+    # CUDA_ARCHS from Torch's gencode flags for optional_cuda_sources().
+    # Older releases extend the list with conditional list(APPEND ...) calls.
+    content = re.sub(
+        r'(?m)^([ \t]*)(?:set\s*\(\s*|list\s*\(\s*APPEND\s+)'
+        r'CUDA_SUPPORTED_ARCHS\s+[^()#]+\)',
+        lambda m: f'{m[1]}set(CUDA_SUPPORTED_ARCHS "{cuda_val}")',
+        content,
+    )
 
     # ── 2. Rewrite cuda_archs_loose_intersection first-args ──────────────
     # Only replace the first argument when the target arch is >= the minimum
@@ -150,7 +102,7 @@ def modify_cmake_archs(content: str) -> str:
     # target 8.7 but the line requires "9.0a"), leave the line untouched so
     # the intersection with CUDA_ARCHS is naturally empty and the feature is
     # skipped instead of attempting to compile unsupported kernels.
-    lines = out
+    lines = content.splitlines(keepends=True)
     out = []
     i = 0
 
@@ -199,7 +151,7 @@ def modify_cmake_archs(content: str) -> str:
             m2 = two_line_args.match(lines[i + 1])
             if m2:
                 if _should_replace(m2.group(1)):
-                    indent = re.match(r"^(\s*)", line).group(1)
+                    indent = line[:len(line) - len(line.lstrip())]
                     out.append(
                         f'{indent}cuda_archs_loose_intersection({var}'
                         f' "{cuda_val}" "{m2.group(2)}")\n')
@@ -325,7 +277,7 @@ def modify_vllm_utils_init(content: str) -> str:
 
         # After the torch.cuda.mem_get_info() line, add the override
         if "self.free_memory, self.total_memory = torch.cuda.mem_get_info()" in line:
-            indent = re.match(r"^(\s*)", line).group(1)
+            indent = line[:len(line) - len(line.lstrip())]
             out += [
                 f"{indent}shared_sysmem_device_mem_sms = (110, 121)  # Thor, Spark",
                 f"{indent}if _get_device_sm() in shared_sysmem_device_mem_sms:",
@@ -450,8 +402,7 @@ def generate_fa_diff(base_dir, diff_dir):
         return True
 
     out_path = os.path.join(diff_dir, "fa.diff")
-    with open(out_path, "w") as fh:
-        fh.write(diff_text + "\n")
+    _write_diff(out_path, diff_text)
     print(f"Generated {out_path}")
     return True
 
@@ -473,7 +424,6 @@ def main():
 
     base = args.base_dir
     out = args.output_dir
-    os.makedirs(out, exist_ok=True)
 
     # ── vLLM source patches ──────────────────────────────────────────────
     targets = [
@@ -502,8 +452,7 @@ def main():
             print(f"No changes for {rel_path}")
 
     patch_path = os.path.join(out, "patch.diff")
-    with open(patch_path, "w") as fh:
-        fh.write("\n".join(diffs) + "\n")
+    _write_diff(patch_path, "\n".join(diffs))
     print(f"Combined patch → {patch_path}")
 
     # ── Flash-attention CMakeLists.txt patch ─────────────────────────────

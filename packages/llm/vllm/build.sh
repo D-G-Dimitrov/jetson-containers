@@ -26,9 +26,9 @@ if [ "$RE_USE_CACHED_BUILD" == "on" ]; then
     rm -rf .deps/vllm-flash-attn-subbuild
 fi
 
-# No need.
-#python3 /tmp/vllm/generate_diff.py
-#git apply /tmp/vllm/patch.diff
+# Generate important patches for FA and kernel limits to sm_87.
+python3 /tmp/vllm/generate_diff.py
+git apply /tmp/vllm/patch.diff
 
 # Some targeted patching.
 if [ "$VLLM_VERSION" == "0.37.0.dev0" ]; then

@@ -8,6 +8,7 @@ or:
     python3 -m pytest packages/llm/vllm/patches/test_generate_diff.py -v
 """
 import os
+import re
 import sys
 import unittest
 
@@ -61,7 +62,6 @@ endif()
 
 def _get_intersections(output: str) -> dict:
     """Parse all cuda_archs_loose_intersection lines into {VAR: first_arg}."""
-    import re
     result = {}
     for line in output.splitlines():
         # single-line form only (two-line was already collapsed by modify_cmake_archs)
@@ -71,19 +71,12 @@ def _get_intersections(output: str) -> dict:
     return result
 
 
-def _get_supported_archs(output: str) -> str:
-    """Return the value from set(CUDA_SUPPORTED_ARCHS ...)."""
-    import re
-    m = re.search(r'set\(CUDA_SUPPORTED_ARCHS\s+"([^"]+)"\)', output)
-    return m.group(1) if m else None
-
-
-def _run(target: str) -> dict:
+def _run(target: str):
     """Run modify_cmake_archs with the given target and return parsed intersections."""
-    os.environ["TORCH_CUDA_ARCH_LIST"] = target
-    output = modify_cmake_archs(CMAKE_TEMPLATE)
-    del os.environ["TORCH_CUDA_ARCH_LIST"]
-    return output, _get_intersections(output), _get_supported_archs(output)
+    with mock.patch.dict(os.environ, {"TORCH_CUDA_ARCH_LIST": target}), \
+            mock.patch("generate_diff._get_torch_version", return_value=None):
+        output = modify_cmake_archs(CMAKE_TEMPLATE)
+    return output, _get_intersections(output)
 
 
 # ---------------------------------------------------------------------------
@@ -91,14 +84,43 @@ def _run(target: str) -> dict:
 # ---------------------------------------------------------------------------
 
 class TestCudaSupportedArchs(unittest.TestCase):
-    """Step 1: CUDA_SUPPORTED_ARCHS block is always collapsed to the target."""
+    """Restrict each branch without deleting the surrounding CMake logic."""
 
     def _assert_supported_archs(self, target):
-        output, _, supported = _run(target)
-        self.assertEqual(supported, target,
-            f"CUDA_SUPPORTED_ARCHS should be '{target}', got '{supported}'")
-        # The if/elseif/endif block must be gone
-        self.assertNotIn("elseif", output)
+        output, _ = _run(target)
+        self.assertEqual(output.count(f'set(CUDA_SUPPORTED_ARCHS "{target}")'), 3)
+        self.assertIn("elseif", output)
+
+    @mock.patch.dict(os.environ, {"TORCH_CUDA_ARCH_LIST": "8.7"})
+    @mock.patch("generate_diff._get_torch_version", return_value=None)
+    def test_nested_cuda_detection(self, _torch):
+        source = '''if(VLLM_GPU_LANG STREQUAL "CUDA")
+  if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.8)
+    message(FATAL_ERROR "Unsupported toolkit")
+  endif()
+  if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
+    set(CUDA_SUPPORTED_ARCHS "8.7;9.0")
+  else()
+    set(CUDA_SUPPORTED_ARCHS "8.0;8.7")
+  endif()
+  clear_cuda_gencode_flags(CUDA_ARCH_FLAGS)
+  extract_unique_cuda_archs_ascending(CUDA_ARCHS "${CUDA_ARCH_FLAGS}")
+  cuda_archs_loose_intersection(CUDA_ARCHS "${CUDA_SUPPORTED_ARCHS}" "${CUDA_ARCHS}")
+  if(NOT CUDA_ARCHS)
+    message(FATAL_ERROR "No supported CUDA architectures")
+  endif()
+else()
+  override_gpu_arches(VLLM_GPU_ARCHES)
+endif()
+'''
+        expected = source.replace("8.7;9.0", "8.7").replace("8.0;8.7", "8.7")
+        self.assertEqual(modify_cmake_archs(source), expected.replace("${CUDA_SUPPORTED_ARCHS}", "8.7"))
+
+    @mock.patch.dict(os.environ, {"TORCH_CUDA_ARCH_LIST": "8.7"})
+    @mock.patch("generate_diff._get_torch_version", return_value=None)
+    def test_standalone_set_before_unrelated_if(self, _torch):
+        source = 'set(CUDA_SUPPORTED_ARCHS "8.0;8.7")\nif(CUDA_ARCHS)\n  build_kernels()\nendif()\n'
+        self.assertEqual(modify_cmake_archs(source), source.replace("8.0;8.7", "8.7"))
 
     def test_target_87(self):  self._assert_supported_archs("8.7")
     def test_target_90(self):  self._assert_supported_archs("9.0")
@@ -111,7 +133,7 @@ class TestCmakeVarRefAlwaysReplaced(unittest.TestCase):
     """${CUDA_SUPPORTED_ARCHS} variable references are always replaced."""
 
     def _assert_cuda_archs_replaced(self, target):
-        _, intersections, _ = _run(target)
+        _, intersections = _run(target)
         # The two-line CUDA_ARCHS intersection uses ${CUDA_SUPPORTED_ARCHS}
         self.assertIn("CUDA_ARCHS", intersections)
         self.assertEqual(intersections["CUDA_ARCHS"], target)
@@ -125,7 +147,7 @@ class TestTarget87(unittest.TestCase):
     """Target SM 8.7 (Jetson Orin) — only SM 8.x and below filters replaced."""
 
     def setUp(self):
-        _, self.ints, _ = _run("8.7")
+        _, self.ints = _run("8.7")
 
     # Should be replaced (same major or lower)
     def test_marlin_archs_replaced(self):
@@ -185,7 +207,7 @@ class TestTarget103(unittest.TestCase):
     """Target SM 10.3 — SM 10.x and below filters replaced, SM 11+ unchanged."""
 
     def setUp(self):
-        _, self.ints, _ = _run("10.3")
+        _, self.ints = _run("10.3")
 
     def test_marlin_replaced(self):
         self.assertEqual(self.ints["MARLIN_ARCHS"], "10.3")       # 8 <= 10
@@ -213,7 +235,7 @@ class TestTarget110(unittest.TestCase):
     """Target SM 11.0 (Jetson Thor) — SM 11.x and below replaced, SM 12+ unchanged."""
 
     def setUp(self):
-        _, self.ints, _ = _run("11.0")
+        _, self.ints = _run("11.0")
 
     def test_machete_replaced(self):
         self.assertEqual(self.ints["MACHETE_ARCHS"], "11.0")      # 9 <= 11
@@ -235,7 +257,7 @@ class TestTarget120(unittest.TestCase):
     """Target SM 12.0 — everything replaced (nothing above 12 in template)."""
 
     def setUp(self):
-        _, self.ints, _ = _run("12.0")
+        _, self.ints = _run("12.0")
 
     def test_machete_replaced(self):
         self.assertEqual(self.ints["MACHETE_ARCHS"], "12.0")
