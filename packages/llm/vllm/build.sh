@@ -30,7 +30,11 @@ fi
 #python3 /tmp/vllm/generate_diff.py
 #git apply /tmp/vllm/patch.diff
 
-if [ "$VLLM_VERSION" == "0.28.0" ]; then
+# Some targeted patching.
+if [ "$VLLM_VERSION" == "0.37.0.dev0" ]; then
+  git apply /tmp/vllm/01-mistral5-essential.diff
+#  git apply /tmp/vllm/02-mistral5-optional.diff
+elif [ "$VLLM_VERSION" == "0.28.0" ]; then
   git apply /tmp/vllm/fix_v0.28.0.patch
 fi
 
