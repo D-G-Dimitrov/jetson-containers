@@ -96,6 +96,20 @@ def modify_cmake_archs(content: str) -> str:
         content,
     )
 
+    # Newer vLLM selects per-source images separately from CUDA_ARCHS.
+    # Request native Orin code instead of SM80 SASS plus forward-compatible PTX.
+    if cuda_val == "8.7":
+        content = re.sub(
+            r'(?m)^([ \t]*set\(MARLIN_ARCHS[ \t]+)7\.5[ \t]+8\.0\+PTX(?=\))',
+            r'\g<1>8.7',
+            content,
+        )
+        content = re.sub(
+            r'(?m)^([ \t]*ARCHS[ \t]+)8\.0\+PTX(?:[ \t]+9\.0\+PTX)?(?=[ \t]*(?:#|$))',
+            r'\g<1>8.7',
+            content,
+        )
+
     # ── 2. Rewrite cuda_archs_loose_intersection first-args ──────────────
     # Only replace the first argument when the target arch is >= the minimum
     # arch in the original list.  When the target is below the minimum (e.g.

@@ -71,11 +71,11 @@ def _get_intersections(output: str) -> dict:
     return result
 
 
-def _run(target: str):
+def _run(target: str, source=CMAKE_TEMPLATE):
     """Run modify_cmake_archs with the given target and return parsed intersections."""
     with mock.patch.dict(os.environ, {"TORCH_CUDA_ARCH_LIST": target}), \
             mock.patch("generate_diff._get_torch_version", return_value=None):
-        output = modify_cmake_archs(CMAKE_TEMPLATE)
+        output = modify_cmake_archs(source)
     return output, _get_intersections(output)
 
 
@@ -127,6 +127,36 @@ endif()
     def test_target_103(self): self._assert_supported_archs("10.3")
     def test_target_110(self): self._assert_supported_archs("11.0")
     def test_target_120(self): self._assert_supported_archs("12.0")
+
+
+class TestOrinKernelTargets(unittest.TestCase):
+    SOURCE = '''    set(MARLIN_ARCHS 7.5 8.0+PTX)
+    optional_cuda_sources(marlin_moe
+      ARCHS 8.0+PTX
+      SRCS ${MARLIN_MOE_SRCS})
+    optional_cuda_sources(hadacore
+      ARCHS 8.0+PTX 9.0+PTX
+      SRCS hadacore.cu)
+    optional_cuda_sources(marlin_moe_ops
+      ARCHS ${MARLIN_ARCHS}
+      SRCS ops.cu)
+    # ARCHS 8.0+PTX
+    optional_cuda_sources(newer
+      ARCHS 8.9+PTX 9.0+PTX
+      SRCS newer.cu)
+'''
+
+    def test_native_orin_only(self):
+        output, _ = _run("8.7", self.SOURCE)
+        expected = self.SOURCE.replace("7.5 8.0+PTX", "8.7").replace(
+            "      ARCHS 8.0+PTX 9.0+PTX", "      ARCHS 8.7"
+        ).replace("      ARCHS 8.0+PTX", "      ARCHS 8.7")
+        self.assertEqual(output, expected)
+
+    def test_other_targets_unchanged(self):
+        for target in ("8.7+PTX", "9.0", "11.0", "8.7;9.0"):
+            with self.subTest(target=target):
+                self.assertEqual(_run(target, self.SOURCE)[0], self.SOURCE)
 
 
 class TestCmakeVarRefAlwaysReplaced(unittest.TestCase):
