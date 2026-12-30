@@ -51,4 +51,5 @@ package = [
     vllm('0.14.3+wtdcode', repo='https://github.com/wtdcode/vllm-backport.git', branch='v0.14.3',  depends=['flashinfer'], default=False),
     vllm('0.35.0.dev0', branch='main', depends=['flashinfer'], default=True),
     vllm('0.37.0.dev0', branch='main', depends=['flashinfer'], default=True),
+    vllm('0.37.1.dev0', branch='main', depends=['flashinfer'], default=True),
 ]

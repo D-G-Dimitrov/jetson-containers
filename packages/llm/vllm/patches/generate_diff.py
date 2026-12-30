@@ -231,76 +231,6 @@ def modify_vllm_flash_attn_cmake(content: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def modify_guided_decoding_init(content: str) -> str:
-    """Remove the xgrammar x86-only CPU architecture check (if still present)."""
-    if "xgrammar only has x86 wheels for linux" not in content:
-        return content
-
-    lines = content.splitlines()
-    out = []
-    skip = False
-    for line in lines:
-        if "xgrammar only has x86 wheels for linux" in line:
-            skip = True
-            continue
-        if skip and "xgrammar doesn't support regex" in line:
-            skip = False
-            out.append(line)
-            continue
-        if not skip:
-            out.append(line)
-    return "\n".join(out) + "\n"
-
-
-def modify_vllm_utils_init(content: str) -> str:
-    """
-    Add shared system-memory handling for Jetson Thor (SM 11.0) and
-    Spark (SM 12.1) which share system and device memory.
-    """
-    if "_get_device_sm" in content:
-        return content
-    if "class MemorySnapshot" not in content:
-        return content
-
-    lines = content.splitlines()
-    out = []
-
-    helper_injected = False
-    for i, line in enumerate(lines):
-        # Inject the helper before the MemorySnapshot class (and its decorators)
-        if (not helper_injected
-                and re.match(r"^(\s*)class MemorySnapshot", line)):
-            # Walk back over any decorators already appended
-            insert_pos = len(out)
-            while insert_pos > 0 and out[insert_pos - 1].strip().startswith("@"):
-                insert_pos -= 1
-            helper_block = [
-                "",
-                "def _get_device_sm():",
-                "    if torch.cuda.is_available():",
-                "        major, minor = torch.cuda.get_device_capability()",
-                "        return major * 10 + minor",
-                "    return 0",
-                "",
-                "",
-            ]
-            out[insert_pos:insert_pos] = helper_block
-            helper_injected = True
-
-        out.append(line)
-
-        # After the torch.cuda.mem_get_info() line, add the override
-        if "self.free_memory, self.total_memory = torch.cuda.mem_get_info()" in line:
-            indent = line[:len(line) - len(line.lstrip())]
-            out += [
-                f"{indent}shared_sysmem_device_mem_sms = (110, 121)  # Thor, Spark",
-                f"{indent}if _get_device_sm() in shared_sysmem_device_mem_sms:",
-                f"{indent}    self.free_memory = psutil.virtual_memory().available",
-            ]
-
-    return "\n".join(out) + "\n"
-
-
 # ---------------------------------------------------------------------------
 # Flash-attention diff generation
 # ---------------------------------------------------------------------------
@@ -440,14 +370,16 @@ def main():
     out = args.output_dir
 
     # ── vLLM source patches ──────────────────────────────────────────────
+    # Former targets removed after upstream absorbed or deleted the code they
+    # patched: guided_decoding/__init__.py (xgrammar x86-only check deleted in
+    # #21347) and utils/__init__.py (MemorySnapshot moved to
+    # vllm/utils/mem_utils.py in #27143, whose device_memory_info() applies
+    # the same UMA free-memory correction natively via is_integrated_gpu,
+    # covering Jetson Orin/Thor and DGX Spark).
     targets = [
         ("CMakeLists.txt", modify_cmake_archs),
         (os.path.join("cmake", "external_projects", "vllm_flash_attn.cmake"),
          modify_vllm_flash_attn_cmake),
-        (os.path.join("vllm", "model_executor", "guided_decoding", "__init__.py"),
-         modify_guided_decoding_init),
-        (os.path.join("vllm", "utils", "__init__.py"),
-         modify_vllm_utils_init),
     ]
 
     diffs = []
@@ -464,6 +396,10 @@ def main():
             print(f"Patch generated for {rel_path}")
         else:
             print(f"No changes for {rel_path}")
+
+    if len(diffs) < len(targets):
+        print(f"WARNING: {len(targets) - len(diffs)} of {len(targets)} vLLM "
+              f"patch targets produced no changes — review the messages above")
 
     patch_path = os.path.join(out, "patch.diff")
     _write_diff(patch_path, "\n".join(diffs))
