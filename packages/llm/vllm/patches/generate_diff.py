@@ -398,8 +398,10 @@ def main():
             print(f"No changes for {rel_path}")
 
     if len(diffs) < len(targets):
-        print(f"WARNING: {len(targets) - len(diffs)} of {len(targets)} vLLM "
-              f"patch targets produced no changes — review the messages above")
+        # PATCH-TARGET-NOOP: greppable marker so CI log tooling can alert.
+        print(f"WARNING: PATCH-TARGET-NOOP {len(targets) - len(diffs)} of "
+              f"{len(targets)} vLLM patch targets produced no changes — "
+              f"review the messages above")
 
     patch_path = os.path.join(out, "patch.diff")
     _write_diff(patch_path, "\n".join(diffs))

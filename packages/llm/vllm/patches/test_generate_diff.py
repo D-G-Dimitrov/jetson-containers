@@ -7,9 +7,12 @@ Run with:
 or:
     python3 -m pytest packages/llm/vllm/patches/test_generate_diff.py -v
 """
+import contextlib
+import io
 import os
 import re
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -17,6 +20,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 # Stub out subprocess/urllib so importing generate_diff doesn't need torch/network
 import unittest.mock as mock
 with mock.patch("subprocess.run"), mock.patch("urllib.request.urlopen"):
+    import generate_diff
     from generate_diff import modify_cmake_archs
 
 
@@ -303,6 +307,50 @@ class TestTarget120(unittest.TestCase):
 
     def test_mla_replaced(self):
         self.assertEqual(self.ints["MLA_ARCHS"], "12.0")
+
+
+class TestNoChangesTripwire(unittest.TestCase):
+    """main() must print the greppable PATCH-TARGET-NOOP warning whenever a
+    patch target produces no diff — the guard against silently-dropped
+    patches when upstream moves code."""
+
+    MINIMAL_CMAKE = 'set(CUDA_SUPPORTED_ARCHS "8.0;8.7")\n'
+    MINIMAL_FA_CMAKE = (
+        "FetchContent_Declare(\n"
+        "  vllm-flash-attn\n"
+        "  BINARY_DIR ${CMAKE_BINARY_DIR}/vllm-flash-attn\n"
+        ")\n"
+    )
+
+    def _run_main(self, base):
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(
+            sys, "argv",
+            ["generate_diff.py", "--base-dir", base, "--output-dir", out],
+        ), mock.patch.dict(os.environ, {"TORCH_CUDA_ARCH_LIST": "8.7"}), \
+                mock.patch("generate_diff._get_torch_version",
+                           return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()) as buf:
+            generate_diff.main()
+        return buf.getvalue()
+
+    def test_noop_targets_trigger_warning(self):
+        # Empty checkout: both targets missing → skipping ×2 → tripwire fires
+        with tempfile.TemporaryDirectory() as base:
+            out = self._run_main(base)
+        self.assertIn("PATCH-TARGET-NOOP", out)
+        self.assertIn("2 of 2", out)
+
+    def test_patched_targets_no_warning(self):
+        with tempfile.TemporaryDirectory() as base:
+            os.makedirs(os.path.join(base, "cmake", "external_projects"))
+            with open(os.path.join(base, "CMakeLists.txt"), "w") as fh:
+                fh.write(self.MINIMAL_CMAKE)
+            with open(os.path.join(base, "cmake", "external_projects",
+                                   "vllm_flash_attn.cmake"), "w") as fh:
+                fh.write(self.MINIMAL_FA_CMAKE)
+            out = self._run_main(base)
+        self.assertNotIn("PATCH-TARGET-NOOP", out)
+        self.assertIn("Patch generated for CMakeLists.txt", out)
 
 
 if __name__ == "__main__":
