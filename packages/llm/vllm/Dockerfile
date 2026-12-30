@@ -26,6 +26,22 @@ ENV DO_NOT_TRACK=1 \
 COPY build.sh install.sh patches /tmp/vllm/
 
 RUN /tmp/vllm/install.sh || /tmp/vllm/build.sh
+
+# Both vLLM paths (prebuilt wheel deps, or requirements/*/cuda.txt which pin
+# torch==2.14.0) can bump torch 2.13 -> 2.14, whose c10 ABI change breaks the
+# base image's source-built flash-attn (undefined symbol at import).  vLLM
+# imports flash_attn.ops.triton.rotary under suppress(ModuleNotFoundError)
+# only, so a broken .so (ImportError) kills the engine at model load.
+# Reinstalling from the index cannot help: the local mirror serves the same
+# 2.13-built wheel.  Uninstall instead - vLLM then falls back to its vendored
+# vllm_flash_attn rotary (rotary_embedding/common.py), the same kernel the
+# SM87 attention backend already uses.  Runs here, not in install.sh, because
+# FORCE_BUILD builder images short-circuit install.sh before the guard.
+RUN python3 -c "import flash_attn" 2>/dev/null || { \
+	echo "flash-attn is ABI-incompatible with the installed PyTorch - removing"; \
+	uv pip uninstall flash-attn || true; \
+	python3 -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('flash_attn') is None else 1)"; \
+}
 #    /tmp/transformers/install.sh
 
 # Known upstream vLLM bug: the memory-profiling assert aborts startup whenever
