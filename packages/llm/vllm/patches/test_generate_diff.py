@@ -340,6 +340,17 @@ class TestNoChangesTripwire(unittest.TestCase):
         self.assertIn("PATCH-TARGET-NOOP", out)
         self.assertIn("2 of 2", out)
 
+    def test_single_noop_triggers_warning(self):
+        # Only the FA cmake present/patchable; CMakeLists absent → 1 of 2
+        with tempfile.TemporaryDirectory() as base:
+            os.makedirs(os.path.join(base, "cmake", "external_projects"))
+            with open(os.path.join(base, "cmake", "external_projects",
+                                   "vllm_flash_attn.cmake"), "w") as fh:
+                fh.write(self.MINIMAL_FA_CMAKE)
+            out = self._run_main(base)
+        self.assertIn("PATCH-TARGET-NOOP", out)
+        self.assertIn("1 of 2", out)
+
     def test_patched_targets_no_warning(self):
         with tempfile.TemporaryDirectory() as base:
             os.makedirs(os.path.join(base, "cmake", "external_projects"))
