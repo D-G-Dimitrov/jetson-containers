@@ -83,19 +83,6 @@ if ! python3 -c "import vllm"; then
 	exit 1
 fi
 
-# The wheel above bumps torch (2.13 -> 2.14), which changes the ABI of
-# c10::cuda::c10_cuda_check_implementation (adds CUDAErrorLogCapture*).  The
-# base image's source-built flash-attn 3.0.0 keeps the old reference and fails
-# to import, while vllm imports flash_attn.ops.triton.rotary at rotary
-# construction and only suppresses ModuleNotFoundError - a stale .so kills the
-# engine at model load.  The version string is unchanged, so uv never refreshes
-# it; force the index's torch-2.14 rebuild (a prebuilt wheel replacing the base
-# image's source build - vllm only needs its pure-Triton ops.triton.rotary).
-if ! python3 -c "import flash_attn" 2>/dev/null; then
-	echo "flash-attn is ABI-incompatible with the installed PyTorch - reinstalling from index"
-	uv pip install -v --force-reinstall --no-deps flash-attn
-fi
-
 # flashinfer-cubin ships only sm100f/sm103a (Blackwell) cubins - none are
 # loadable on SM87 Orin; the on-demand cache (/root/.cache/flashinfer/cubins)
 # stays empty and every kernel JITs instead. The package is ~1.9 GB of dead
